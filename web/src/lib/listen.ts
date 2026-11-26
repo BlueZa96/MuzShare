@@ -5,6 +5,7 @@ import { startDownload } from './actions';
 import { hubEvents } from './events';
 import { NATIVE_PLAYING_EVENT, canPlayAll, pauseNative, webPlayerShown } from './player';
 import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type Launch } from './plays';
+import { savedTrack } from './offline';
 
 /** Listening to catalog tracks before downloading them, in the page itself (one `<audio>`): the Hub picks the
  * file a download would take and streams it (GET /api/listen). Works in a plain browser too. Inside the Android
@@ -59,6 +60,7 @@ export interface ListenState {
   context: string;
   phase: ListenPhase;
   info: ListenOut | null;
+  offline: boolean;
   error: string | null;
   position: number;
   duration: number;
@@ -106,6 +108,7 @@ let state: ListenState = {
   context: 'other',
   phase: 'paused',
   info: null,
+  offline: false,
   error: null,
   position: 0,
   duration: 0,
@@ -300,8 +303,10 @@ function el(): HTMLAudioElement {
   const a = new Audio();
   a.preload = 'auto';
   a.volume = state.volume;
-  const sync = () =>
+  const sync = () => {
     set({ position: pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
+    updateMediaPosition(a);
+  };
   a.addEventListener('loadedmetadata', () => {
     if (pendingSeek > 0) {
       a.currentTime = Number.isFinite(a.duration) ? Math.min(pendingSeek, Math.max(0, a.duration - 0.1)) : pendingSeek;
@@ -314,6 +319,8 @@ function el(): HTMLAudioElement {
   a.addEventListener('play', pauseNative);
   a.addEventListener('playing', () => {
     set({ phase: 'playing', error: null });
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    updateMediaPosition(a);
     refreshInfo();
     reportStart();
     if (played?.started && played.anchor === null) played.anchor = performance.now();
@@ -330,6 +337,8 @@ function el(): HTMLAudioElement {
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
     suspendClock();
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    updateMediaPosition(a);
     if (!a.ended && (state.phase === 'playing' || state.phase === 'loading')) set({ phase: 'paused' });
   });
   // the same element plays on: it was unlocked by the first tap, so the next track may start without one
@@ -338,7 +347,10 @@ function el(): HTMLAudioElement {
     if (state.repeat === 'one') start(state.queue, state.index, true);
     else if (hasNext(state)) start(state.queue, state.index + 1, true);
     else if (state.repeat === 'all' && !onWave()) start(state.queue, 0, true);
-    else set({ phase: 'ended' });
+    else {
+      set({ phase: 'ended' });
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    }
   });
   a.addEventListener('error', () => {
     if (a.getAttribute('src')) { reportEnd(false, true); set({ phase: 'error', error: state.error ?? 'Не удалось воспроизвести' }); }
@@ -357,6 +369,8 @@ function play(a: HTMLAudioElement) {
 }
 
 /** `auto`: reached by the previous track ending; a track that can't be played is then skipped. */
+let offlineUrl: string | null = null;
+
 function start(queue: readonly ListenTrack[], index: number, auto = false, position = 0, autoplay = true) {
   const track = queue[index];
   const a = el();
@@ -367,15 +381,26 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   const ctl = new AbortController();
   resolving = ctl;
   pendingSeek = position;
-  set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, error: null, position, duration: track.duration_s ?? 0 });
-  a.src = listenStreamUrl(track.ref);
-  if (autoplay) play(a);
-  else a.load();
+  set({ track, queue, index, context: listContext, phase: autoplay ? 'resolving' : 'paused', info: null, offline: false, error: null, position, duration: track.duration_s ?? 0 });
+  if (offlineUrl) { URL.revokeObjectURL(offlineUrl); offlineUrl = null; }
   mediaSession(track);
   // the prefetch of this very track (it was next) is the request to wait for: don't abort it
   if (prefetching?.ref !== track.ref) prefetching?.ctl.abort();
   prefetching = null;
-  api.listen(track.ref, ctl.signal).then(
+  const account = listeningAccount();
+  const lookup = account === null ? Promise.resolve(undefined) : savedTrack(account, track.ref).catch(() => undefined);
+  void lookup.then((saved) => {
+    if (resolving !== ctl) return;
+    if (saved) {
+      offlineUrl = URL.createObjectURL(saved.audio);
+      a.src = offlineUrl;
+      set({ offline: true, phase: autoplay ? 'loading' : 'paused' });
+      if (autoplay) play(a); else a.load();
+      return;
+    }
+    a.src = listenStreamUrl(track.ref);
+    if (autoplay) play(a); else a.load();
+    api.listen(track.ref, ctl.signal).then(
     (info) => {
       if (resolving !== ctl) return;
       set({ info, duration: info.kind === 'preview' ? (info.duration_s ?? 30) : state.duration });
@@ -388,7 +413,8 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
       set({ phase: 'error', error: errorMessage(e) });
       a.pause();
     },
-  );
+    );
+  });
 }
 
 /** The Hub opens the picked file only when the stream asks for it, and moves on to the next file if it doesn't
@@ -828,9 +854,11 @@ export function setVolume(volume: number) {
 
 export function seek(seconds: number) {
   if (!audio || !Number.isFinite(seconds)) return;
+  seconds = Math.max(0, Math.min(seconds, Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : state.duration || seconds));
   if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) pendingSeek = Math.max(0, seconds);
   else { pendingSeek = 0; audio.currentTime = seconds; }
   set({ position: seconds });
+  updateMediaPosition(audio);
   persistListening(true);
 }
 
@@ -849,8 +877,13 @@ export function stopListening() {
   }
   unshuffled = null;
   smartHooks?.end();
-  set({ track: null, queue: [], index: 0, info: null, error: null, phase: 'paused', position: 0, duration: 0, smart: false });
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+  if (offlineUrl) { URL.revokeObjectURL(offlineUrl); offlineUrl = null; }
+  set({ track: null, queue: [], index: 0, info: null, offline: false, error: null, phase: 'paused', position: 0, duration: 0, smart: false });
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = null;
+    navigator.mediaSession.playbackState = 'none';
+    try { navigator.mediaSession.setPositionState(); } catch { /* unsupported browser */ }
+  }
 }
 
 /** Queues one catalog track (the Hub downloads the file that was listened to, if any). */
@@ -889,22 +922,41 @@ hubEvents.on('download', (d) => {
   set({ downloads: next });
 });
 
+function updateMediaPosition(element: HTMLAudioElement) {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+  const duration = element.duration;
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(element.currentTime)) return;
+  try {
+    navigator.mediaSession.setPositionState({
+      duration,
+      position: Math.min(duration, Math.max(0, element.currentTime)),
+      playbackRate: element.playbackRate || 1,
+    });
+  } catch { /* browser does not support position updates */ }
+}
+
 /** Lock screen / headset controls in a phone browser (the app's WebView ignores them). */
 function mediaSession(track: ListenTrack) {
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   const ms = navigator.mediaSession;
+  try { ms.setPositionState(); } catch { /* unsupported browser */ }
   ms.metadata = new MediaMetadata({
     title: track.title,
     artist: track.artist,
-    artwork: track.cover_url ? [{ src: track.cover_url, sizes: '500x500' }] : [],
+    album: track.album || '',
+    artwork: [{ src: track.cover_url || track.cover_small_url || `${(import.meta.env.BASE_URL || '/').replace(/\/$/, '')}/icons/icon-512.png` }],
   });
-  try {
-    ms.setActionHandler('play', resume);
-    ms.setActionHandler('pause', pause);
-    ms.setActionHandler('seekto', (d) => d.seekTime !== undefined && seek(d.seekTime));
-    ms.setActionHandler('nexttrack', hasNext(state) || state.repeat === 'all' ? () => void next() : null);
-    ms.setActionHandler('previoustrack', prev);
-  } catch {
-    /* an action the browser doesn't know */
+  const actions: [MediaSessionAction, MediaSessionActionHandler | null][] = [
+    ['play', resume],
+    ['pause', pause],
+    ['seekto', (details) => { if (details.seekTime !== undefined) seek(details.seekTime); }],
+    ['seekbackward', (details) => seek((audio?.currentTime ?? 0) - (details.seekOffset ?? 10))],
+    ['seekforward', (details) => seek((audio?.currentTime ?? 0) + (details.seekOffset ?? 10))],
+    ['nexttrack', hasNext(state) || state.repeat === 'all' ? () => void next() : null],
+    ['previoustrack', prev],
+  ];
+  for (const [action, handler] of actions) {
+    try { ms.setActionHandler(action, handler); } catch { /* unsupported action */ }
   }
+  if (audio) updateMediaPosition(audio);
 }

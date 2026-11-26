@@ -1,0 +1,47 @@
+# Server overlay: no reverse SSH tunnel, Hub PWA under /muz/, music on /srv/storage.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
+name: homemusic
+
+services:
+  hub:
+    build:
+      context: .
+      dockerfile: hub/Dockerfile
+      args:
+        VITE_BASE: /muz/
+      network: host
+    # Reachable via global_nginx on sportsoft-wiki_default; no host ports needed.
+    ports: !override []
+    environment:
+      # Navidrome serves under ND_BASEURL=/nd
+      NAVIDROME_URL: http://navidrome:4533/nd
+    networks:
+      - default
+      - proxy
+
+  navidrome:
+    ports: !override []
+    environment:
+      # Subsonic clients use https://<host>/nd
+      ND_BASEURL: /nd
+    networks:
+      - default
+      - proxy
+
+  youtube-pot:
+    networks: [default]
+
+  embedder:
+    # No NVIDIA on this host — start only with: COMPOSE_PROFILES=embedder
+    profiles: [embedder]
+    networks: [default]
+
+  tunnel:
+    # Reverse SSH tunnel is for home-PC installs; unused when Hub runs on the same host as nginx.
+    profiles: [tunnel]
+    networks: [default]
+
+networks:
+  proxy:
+    name: sportsoft-wiki_default
+    external: true

@@ -1,9 +1,11 @@
 /* HomeMusic service worker: app shell cache, Web Share Target, notification clicks.
-   Never caches /api/*. BUILD_ID is stamped by vite.config.ts at build time. */
+   Never caches /api/*. BUILD_ID and BASE are stamped by vite.config.ts at build time. */
 const BUILD_ID = '__BUILD_ID__';
+const BASE = '__BASE__'; // '' or '/muz'
 const SHELL = `hm-shell-${BUILD_ID}`;
 const ASSETS = 'hm-assets-v1'; // hashed file names: safe to keep across builds
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/badge-96.png'];
+const p = (path) => `${BASE}${path}`;
+const SHELL_URLS = [p('/'), p('/manifest.webmanifest'), p('/icons/icon.svg'), p('/icons/icon-192.png'), p('/icons/badge-96.png')];
 
 // Same layout as src/lib/shareStore.ts
 const SHARE_DB = 'homemusic-share';
@@ -17,8 +19,8 @@ self.addEventListener('install', (event) => {
       await shell.addAll(SHELL_URLS);
       // Precache the hashed bundles referenced by index.html so the shell works offline right away.
       try {
-        const html = await (await shell.match('/')).text();
-        const urls = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]))];
+        const html = await (await shell.match(p('/'))).text();
+        const urls = [...new Set([...html.matchAll(/(?:src|href)="((?:\/muz)?\/assets\/[^"]+)"/g)].map((m) => m[1]))];
         const assets = await caches.open(ASSETS);
         await assets.addAll(urls);
       } catch (e) {
@@ -33,7 +35,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keep = new Set([SHELL, ASSETS]);
-      for (const key of await caches.keys()) if (!keep.has(key)) await caches.delete(key);
+      for (const key of await caches.keys()) if (key.startsWith('hm-shell-') && !keep.has(key)) await caches.delete(key);
       await self.clients.claim();
     })(),
   );
@@ -44,22 +46,22 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // covers from Deezer etc.: browser cache
 
-  if (req.method === 'POST' && url.pathname === '/share-target') {
+  if (req.method === 'POST' && url.pathname === p('/share-target')) {
     event.respondWith(handleShare(req));
     return;
   }
   if (req.method !== 'GET') return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/healthz' || url.pathname.startsWith('/app/')) return;
+  if (url.pathname.startsWith(p('/api/')) || url.pathname === p('/healthz') || url.pathname.startsWith(p('/app/'))) return;
 
-  if (url.pathname.startsWith('/assets/')) {
+  if (url.pathname.startsWith(p('/assets/'))) {
     event.respondWith(cacheFirst(req, ASSETS));
     return;
   }
-  if (req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+  if (req.mode === 'navigate' || url.pathname === p('/') || url.pathname === p('/index.html')) {
     event.respondWith(networkFirstShell(req));
     return;
   }
-  if (SHELL_URLS.includes(url.pathname) || url.pathname.startsWith('/icons/')) {
+  if (SHELL_URLS.includes(url.pathname) || url.pathname.startsWith(p('/icons/'))) {
     event.respondWith(staleWhileRevalidate(req, SHELL));
   }
 });
@@ -77,10 +79,10 @@ async function networkFirstShell(req) {
   const cache = await caches.open(SHELL);
   try {
     const res = await fetch(req);
-    if (res.ok && res.headers.get('content-type')?.includes('text/html')) cache.put('/', res.clone());
+    if (res.ok && res.headers.get('content-type')?.includes('text/html')) cache.put(p('/'), res.clone());
     return res;
   } catch (e) {
-    const hit = (await cache.match('/')) || (await cache.match(req));
+    const hit = (await cache.match(p('/'))) || (await cache.match(req));
     if (hit) return hit;
     throw e;
   }
@@ -128,10 +130,10 @@ async function handleShare(req) {
       tx.onerror = () => reject(tx.error);
     });
     db.close();
-    return Response.redirect('/#/share', 303);
+    return Response.redirect(p('/#/share'), 303);
   } catch (e) {
     // Could not store locally: let the server-side fallback handle it next time.
-    return Response.redirect('/#/assistant', 303);
+    return Response.redirect(p('/#/assistant'), 303);
   }
 }
 
@@ -139,7 +141,7 @@ async function handleShare(req) {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/#/downloads';
+  const target = (event.notification.data && event.notification.data.url) || p('/#/downloads');
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

@@ -3,7 +3,11 @@ import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { Button, Cover, Empty, IconButton, Spinner, cx } from '../components/ui';
-import { fmtDuration, providerLabel } from '../lib/format';
+import { fmtDuration } from '../lib/format';
+import { PlaybackSource } from '../components/PlaybackSource';
+import { saveTrack, savedTrack } from '../lib/offline';
+import { useSession } from '../lib/session';
+import { attempt } from '../lib/ui';
 import {
   cycleRepeat,
   cycleShuffle,
@@ -31,6 +35,10 @@ export function PlayerPage() {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
+  const offline = useListen((s) => s.offline);
+  const { me } = useSession();
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const error = useListen((s) => s.error);
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
@@ -46,6 +54,12 @@ export function PlayerPage() {
   const [scrub, setScrub] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const { starting } = useWave();
+  useEffect(() => {
+    let active = true;
+    setSaved(false);
+    if (track) void savedTrack(me.id, track.ref).then((item) => { if (active) setSaved(!!item); }).catch(() => {});
+    return () => { active = false; };
+  }, [me.id, track?.ref]);
 
   if (!track)
     return (
@@ -61,7 +75,6 @@ export function PlayerPage() {
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
   const owned = info?.kind === 'library';
-  const source = info?.kind === 'full' ? providerLabel(info.provider) : owned ? 'из библиотеки' : info?.kind === 'preview' ? 'превью 30 сек' : null;
   const shownPos = scrub ?? Math.min(position, duration || position);
   const pct = duration ? Math.min(100, (shownPos / duration) * 100) : 0;
   const commit = () => {
@@ -123,6 +136,16 @@ export function PlayerPage() {
         )}
       </div>
 
+      <div className="px-6 pt-3">
+        <Button small icon={saved ? 'check' : 'download'} disabled={saved || saving} busy={saving}
+          onClick={() => void (async () => {
+            setSaving(true);
+            const result = await attempt(async () => { await saveTrack(me.id, track); return true; }, 'Сохранено на устройстве');
+            if (result) setSaved(true);
+            setSaving(false);
+          })()}>{saved ? 'На устройстве' : 'Скачать на устройство'}</Button>
+      </div>
+
       {track.rec && (
         <div className="mx-6 mt-4 flex items-center gap-1 rounded-xl bg-accent/10 py-1 pl-3 pr-1" role="group" aria-label="Рекомендация">
           <Icon name="sparkle" size={18} className="shrink-0 text-accent" />
@@ -151,7 +174,7 @@ export function PlayerPage() {
         <div className="flex justify-between pt-1 text-xs tabular-nums text-muted">
           <span>{fmtDuration(shownPos) || '0:00'}</span>
           <span className={cx('truncate px-2', phase === 'error' && 'text-danger')}>
-            {phase === 'error' ? error : phase === 'resolving' && !info ? 'Ищу файл…' : waiting ? 'Загрузка…' : source}
+            {phase === 'error' ? error : phase === 'resolving' && !info ? 'Ищу файл…' : waiting ? 'Загрузка…' : offline ? 'На устройстве' : <PlaybackSource info={info} />}
           </span>
           <span>{fmtDuration(duration) || '–:––'}</span>
         </div>

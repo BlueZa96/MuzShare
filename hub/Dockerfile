@@ -2,6 +2,9 @@
 
 # --- PWA ---------------------------------------------------------------------------------
 FROM node:22.20.0-bookworm-slim AS web
+# Public URL prefix behind reverse proxy (e.g. /muz/). Default "/" for local / direct publish.
+ARG VITE_BASE=/
+ENV VITE_BASE=$VITE_BASE
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
@@ -22,9 +25,14 @@ COPY --from=deno /deno /usr/local/bin/deno
 COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /usr/local/bin/uv
 WORKDIR /app
 COPY hub/pyproject.toml hub/uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+# Longer timeout + host network (compose.server) — PyPI from this host is flaky inside buildkit bridge.
+ENV UV_HTTP_TIMEOUT=300
+RUN uv sync --frozen --no-dev --no-install-project \
+ && uv pip install hatchling editables
 COPY hub/ ./
-RUN rm -rf /app/.venv /app/data && uv sync --frozen --no-dev
+# venv lives in /opt/venv (UV_PROJECT_ENVIRONMENT); drop only accidental paths from the COPY
+RUN rm -rf /app/.venv /app/data \
+ && uv sync --frozen --no-dev --no-build-isolation
 COPY --from=web /src/hub/app/static /app/app/static
 EXPOSE 8080
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]

@@ -61,7 +61,7 @@ from app.jobs.downloads import (
     search_provider,
 )
 from app.library.owned import find_existing
-from app.models import Track
+from app.models import DownloadItem, PreferredSource, Track
 from app.matching.select import rank_candidates
 from app.net import Priority, in_background, make_client, priority_context
 from app.providers.base import FILE_REF, Candidate, StreamSource, TrackQuery, file_ref
@@ -202,6 +202,32 @@ async def choose(ref: str, *, background: bool = False, stale: Choice | None = N
     """The pick for `ref`: in memory, remembered or found now. Concurrent callers share one resolution, which
     also survives the caller going away (the next tap finds it ready). `background`: a prefetch, which yields to
     user requests (a user request joining it lifts it). `stale`: this pick did not open, find another."""
+    if ref.startswith(("dz:", "hm:")):
+        async with session_scope() as session:
+            preferred = await session.get(PreferredSource, ref)
+            item = await session.get(DownloadItem, preferred.download_id) if preferred and preferred.download_id else None
+            track_id = preferred.track_id if preferred else None
+            track_id = track_id or (item.track_id if item else None)
+            track = await session.get(Track, track_id) if track_id else None
+        if preferred is not None:
+            if track is not None:
+                path = get_settings().library_dir / track.path
+                if path.is_file():
+                    return Choice(ref, "library", track.artist, track.title, track.duration_s,
+                                  path=path, nd_song_id=track.nd_song_id)
+            if item is not None:
+                if item.status in ("failed", "needs_review", "cancelled"):
+                    raise ListenError(502, f"Выбранная версия не скачана: {item.error or 'выберите другой источник'}")
+                raise ListenError(409, "Выбранная версия скачивается на сервер")
+            if preferred.download_required:
+                raise ListenError(404, "Сохранённый файл недоступен")
+            candidate = Candidate.model_validate(preferred.candidate)
+            file_id = file_ref(candidate.provider, candidate.provider_id)
+            existing = _choices.get(file_id)
+            if existing is None or existing.candidate != candidate:
+                await remember_files([candidate])
+            selected = await choose(file_id, background=background, full_only=full_only)
+            return selected
     hit = _choices.get(ref)
     if hit and hit is not stale and hit.fresh() and _usable(hit) and not (full_only and hit.kind == "preview"):
         hit.at = time.monotonic()

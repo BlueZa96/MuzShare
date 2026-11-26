@@ -22,6 +22,10 @@ startUpdateWatcher();
 
 if ('serviceWorker' in navigator && (import.meta.env.PROD || import.meta.env.VITE_SW === '1')) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((e) => console.warn('service worker registration failed', e));
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '') || '';
+    const scope = `${base}/` || '/';
+    navigator.serviceWorker
+      .register(`${base}/sw.js`, { scope })
+      .catch((e) => console.warn('service worker registration failed', e));
   });
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
-import type { SoulseekStatusOut } from '../api/types';
+import type { NetworkSettingsPatch, SoulseekStatusOut } from '../api/types';
 import { STANDALONE } from '../lib/embedded';
 import { useSession } from '../lib/session';
 import { Icon, type IconName } from '../components/Icon';
@@ -108,11 +108,52 @@ export function MorePage() {
           right={perm === 'granted' ? <Icon name="check" size={20} className="text-accent" /> : undefined}
         />
         {canInstall && !standalone && <Item icon="install" title="Установить приложение" sub="На домашний экран, с «Поделиться» → HomeMusic" onClick={install} />}
+        {!canInstall && !standalone && STANDALONE && (
+          <Item icon="install" title="Добавить на главный экран"
+            sub="Откройте меню браузера и выберите «Установить приложение» или «На экран домой»" />
+        )}
         <Item icon="logout" title="Выйти" onClick={doLogout} danger />
       </ul>
 
+      <NetworkSettings />
       <p className="px-6 py-6 text-center text-xs text-dim">HomeMusic · личный музыкальный сервис</p>
     </div>
+  );
+}
+
+function NetworkSettings() {
+  const settings = useAsync((signal) => api.networkSettings(signal), []);
+  const [saving, setSaving] = useState(false);
+  const update = async (patch: NetworkSettingsPatch) => {
+    setSaving(true);
+    const result = await attempt(() => api.updateNetworkSettings(patch));
+    if (result) settings.setData(result);
+    setSaving(false);
+  };
+
+  return (
+    <section className="mx-4 mt-4 rounded-xl bg-surface p-4" aria-labelledby="network-settings-title">
+      <h2 id="network-settings-title" className="font-semibold">Сеть MuzShare</h2>
+      <p className="mt-1 text-xs text-muted">Настройки сохраняются. Сетевой поиск и воспроизведение ещё в разработке.</p>
+      {settings.data ? (
+        <fieldset className="mt-2 space-y-2" disabled={saving}>
+          {settings.data.can_manage_sharing && (
+            <label className="flex min-h-11 items-center justify-between gap-4">
+              Раздавать приглашённым участникам
+              <input type="checkbox" checked={settings.data.share_streams}
+                onChange={(event) => void update({ share_streams: event.target.checked })} />
+            </label>
+          )}
+          <label className="flex min-h-11 items-center justify-between gap-4">
+            Слушать музыку из сети
+            <input type="checkbox" checked={settings.data.receive_streams}
+              onChange={(event) => void update({ receive_streams: event.target.checked })} />
+          </label>
+        </fieldset>
+      ) : settings.error ? (
+        <p className="mt-2 text-sm text-danger" role="alert">Не удалось загрузить настройки сети.</p>
+      ) : <Spinner />}
+    </section>
   );
 }
 

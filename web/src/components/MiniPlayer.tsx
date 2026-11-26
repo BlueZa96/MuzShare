@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { fmtDuration, providerLabel } from '../lib/format';
+import { fmtDuration } from '../lib/format';
+import { PlaybackSource } from './PlaybackSource';
 import { downloadRef, hasNext, hasPrev, next, prev, seek, setVolume, stopListening, toggle, useListen } from '../lib/listen';
 import { STANDALONE } from '../lib/embedded';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -18,6 +19,7 @@ export function MiniPlayer() {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
+  const offline = useListen((s) => s.offline);
   const error = useListen((s) => s.error);
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
@@ -58,7 +60,6 @@ export function MiniPlayer() {
         : waiting
           ? 'Загрузка…'
           : null;
-  const source = info?.kind === 'full' ? providerLabel(info.provider) : owned ? 'из библиотеки' : null;
   const shownPos = scrub ?? Math.min(position, duration || position);
   const pct = duration ? Math.min(100, (shownPos / duration) * 100) : 0;
   const commit = () => {
@@ -76,11 +77,11 @@ export function MiniPlayer() {
     <>
       <Cover src={track.cover_small_url || track.cover_url} size={44} alt="" />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[15px] font-medium leading-tight">{track.title}</div>
+        <div className="line-clamp-2 text-[15px] font-medium leading-tight">{track.title}</div>
         {status ? (
           <div className={cx('text-[13px] leading-tight', phase === 'error' ? 'line-clamp-2 text-danger' : 'truncate text-muted')}>{status}</div>
         ) : (
-          <div className="flex items-center gap-1.5 text-[13px] leading-tight text-muted">
+          <div className="mt-1 min-w-0 text-[13px] leading-tight text-muted">
             {/* the preview is all there is: no source has the full track */}
             {onWave && (
               <span title="Моя волна" className="shrink-0 text-accent">
@@ -93,7 +94,8 @@ export function MiniPlayer() {
               </span>
             )}
             {info?.kind === 'preview' && <span className="shrink-0 rounded bg-warn/15 px-1 text-[11px] font-semibold text-warn">превью 30 сек</span>}
-            <span className="truncate">{[track.artist, source].filter(Boolean).join(' · ')}</span>
+            <span className="block truncate">{track.artist}</span>
+            <span className="mt-0.5 block">{offline ? 'На устройстве' : info && <PlaybackSource info={info} />}</span>
           </div>
         )}
       </div>
@@ -103,7 +105,7 @@ export function MiniPlayer() {
   return (
     <div ref={box} className="fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-40 mx-auto max-w-2xl px-2 pb-2" role="region" aria-label="Прослушивание">
       <div className="anim-up overflow-hidden rounded-xl border border-line bg-raised/95 shadow-2xl backdrop-blur">
-        <div className="flex items-center gap-2 py-1.5 pl-2 pr-1">
+        <div className="flex min-h-20 items-center gap-1 py-2 pl-2 pr-1">
           {STANDALONE ? (
             <Link to="/player" className="flex min-w-0 flex-1 items-center gap-3" title="Открыть плеер">
               {head}
@@ -125,8 +127,8 @@ export function MiniPlayer() {
                 onChange={(e) => setVolume(Number(e.target.value) / 100)} />
             </div>
           )}
-          <TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} className="w-9" inPlayer />
-          <LikeButton songId={info?.nd_song_id} refId={track.ref} title={track.title} data={{ ...track }} className="-mr-1" />
+          <span className="hidden sm:block"><TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} className="w-9" inPlayer /></span>
+          <span className="hidden sm:block"><LikeButton songId={info?.nd_song_id} refId={track.ref} title={track.title} data={{ ...track }} className="-mr-1" /></span>
           <button
             type="button"
             onClick={toggle}

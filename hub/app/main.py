@@ -87,6 +87,7 @@ def create_app() -> FastAPI:
         listen,
         medialib,
         mixes,
+        network,
         playlists,
         plays,
         search,
@@ -100,7 +101,7 @@ def create_app() -> FastAPI:
                   openapi_url="/api/openapi.json", redoc_url=None)
     for r in (auth.router, search.router, catalog.router, downloads.router, listen.router, library.router, medialib.router,
               uploads.router, playlists.router, plays.router, mixes.router, wave.router, smart_shuffle.router, imports.router, events.router, system.router, admin.router,
-              insights.router):
+              insights.router, network.router):
         app.include_router(r)
     try:
         from app.api import assistant

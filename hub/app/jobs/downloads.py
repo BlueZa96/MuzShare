@@ -534,6 +534,9 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
     async with session_scope() as s:
         track = await import_file(s, path, spec)
         track_id = track.id
+        from app.models import PreferredSource
+
+        await s.execute(update(PreferredSource).where(PreferredSource.download_id == item_id).values(track_id=track_id))
     await update_item(item_id, track_id=track_id, warnings=spec.warnings, error=None)
     bus.publish(user_id, "library", {"kind": "imported", "track_id": track_id})
     if meta.get("track_ref"):

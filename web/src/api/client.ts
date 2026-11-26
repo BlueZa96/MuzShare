@@ -30,6 +30,8 @@ import type {
   ListenOut,
   LoginIn,
   MeOut,
+  NetworkSettings,
+  NetworkSettingsPatch,
   MixOut,
   MixSettingsIn,
   MixSettingsOut,
@@ -86,8 +88,18 @@ export class ApiError extends Error {
 /** Fired when the server answers 401: the app switches to the login screen. */
 export const UNAUTHORIZED_EVENT = 'hm:unauthorized';
 
+/** Vite `base` without trailing slash (`''` locally, `/muz` behind nginx). */
+export const APP_BASE = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+
+/** Absolute app path under the public prefix (`/api/...` → `/muz/api/...` when base is set). */
+export function appPath(path: string): string {
+  if (!path.startsWith('/')) return path;
+  return `${APP_BASE}${path}`;
+}
+
 function onUnauthorized(path: string) {
-  if (!path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register') && !path.startsWith('/api/auth/email/')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  const p = path.startsWith(APP_BASE) ? path.slice(APP_BASE.length) || '/' : path;
+  if (!p.startsWith('/api/auth/login') && !p.startsWith('/api/auth/register') && !p.startsWith('/api/auth/email/')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 }
 
 function detailToMessage(detail: unknown, status: number): string {
@@ -147,7 +159,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpts
   }
   let res: Response;
   try {
-    res = await fetch(path, { method, headers, body, credentials: 'include', signal: opts.signal });
+    res = await fetch(appPath(path), { method, headers, body, credentials: 'include', signal: opts.signal });
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, 'Нет связи с сервером');
@@ -191,7 +203,7 @@ export function uploadWithProgress<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open(method, url);
+    xhr.open(method, appPath(url));
     xhr.withCredentials = true;
     xhr.setRequestHeader('Accept', 'application/json');
     xhr.upload.onprogress = (e) => {
@@ -242,6 +254,10 @@ export const api = {
   emailRegister: (body: EmailRegisterIn) => request<MeOut>('POST', '/api/auth/email/register', { json: body }),
   unlinkGoogle: () => request<MeOut>('DELETE', '/api/auth/google/link'),
 
+  networkSettings: (signal?: AbortSignal) => request<NetworkSettings>('GET', '/api/network/settings', { signal }),
+  updateNetworkSettings: (json: NetworkSettingsPatch) =>
+    request<NetworkSettings>('PATCH', '/api/network/settings', { json }),
+
   // admin
   adminUsers: (signal?: AbortSignal) => request<AdminUsersOut>('GET', '/api/admin/users', { signal }),
   adminUser: (id: number, signal?: AbortSignal) => request<AdminUserDetailOut>('GET', `/api/admin/users/${id}`, { signal }),
@@ -263,6 +279,8 @@ export const api = {
   /** `group`: only the regular sources, or only re-uploads by small channels (slower). */
   searchProviders: (q: string, signal?: AbortSignal, group?: 'sources' | 'reuploads') =>
     cachedGet<ProviderSearchOut>(withQuery('/api/search/providers', { q, group }), signal),
+  sourceOptions: (artist: string, title: string, provider: string, signal?: AbortSignal) =>
+    request<ProviderSearchOut>('GET', withQuery('/api/search/source-options', { artist, title, provider: provider || undefined }), { signal }),
   artist: (ref: string, signal?: AbortSignal, fresh = false) =>
     cachedGet<ArtistPageOut>(`/api/catalog/artist/${enc(ref)}`, signal, fresh),
   album: (ref: string, signal?: AbortSignal, fresh = false) =>
@@ -270,6 +288,12 @@ export const api = {
 
   // listening before download: picks the file (may take seconds), `stream_url` plays it
   listen: (ref: string, signal?: AbortSignal) => request<ListenOut>('GET', withQuery('/api/listen', { ref }), { signal }),
+  preferredSource: (ref: string, signal?: AbortSignal) =>
+    request<{ selected: { candidate: import('./types').Candidate; status: string; error: string | null; download_id: number | null; saved: boolean } | null }>('GET', withQuery('/api/listen/preferred-source', { ref }), { signal }),
+  setPreferredSource: (ref: string, file_ref: string, artist: string, title: string) =>
+    request<OkOut>('PUT', '/api/listen/preferred-source', { json: { ref, file_ref, artist, title } }),
+  clearPreferredSource: (ref: string) =>
+    request<OkOut>('DELETE', withQuery('/api/listen/preferred-source', { ref })),
   // the catalog tracks on screen, top first: the Hub picks their files in the background (replaces the last list)
   listenPrefetch: (refs: string[]) => request<{ queued: number }>('POST', '/api/listen/prefetch', { json: { refs } }),
 
@@ -408,9 +432,9 @@ export const api = {
 };
 
 export const libraryCoverUrl = (albumId: number, size = 300, bust?: string | number) =>
-  withQuery(`/api/library/albums/${albumId}/cover`, { size, v: bust });
+  appPath(withQuery(`/api/library/albums/${albumId}/cover`, { size, v: bust }));
 
 /** Audio of a catalog track for `<audio src>`; the Hub picks the file on the first request if needed. */
-export const listenStreamUrl = (ref: string) => withQuery('/api/listen/stream', { ref });
+export const listenStreamUrl = (ref: string) => appPath(withQuery('/api/listen/stream', { ref }));
 
-export const uploadCoverUrl = (uploadId: number) => `/api/uploads/${uploadId}/cover`;
+export const uploadCoverUrl = (uploadId: number) => appPath(`/api/uploads/${uploadId}/cover`);

@@ -1,4 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { CandidateRow, fileRef } from './candidate';
+import { useAsync } from '../lib/hooks';
+import { useSession } from '../lib/session';
+import { providerLabel } from '../lib/format';
+import { Button, ErrorState, Spinner } from './ui';
 import { createPortal } from 'react-dom';
 import { api } from '../api/client';
 import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
@@ -75,6 +80,8 @@ async function addToPlaylist(track: MenuTrack, pick: PlaylistPick): Promise<bool
 /** `inPlayer`: opened from a player (the mini player, `/player` and its queue): a wave started here is the player's. */
 function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extra?: MenuExtra[]; inPlayer?: boolean; onClose: () => void }) {
   const [picking, setPicking] = useState(false);
+  const [selectingSource, setSelectingSource] = useState(false);
+  const { me } = useSession();
   const [busy, setBusy] = useState(false);
   const trackWave = trackSeed(track);
   const artistWave = artistSeed(track);
@@ -100,6 +107,9 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
     });
   };
 
+  if (selectingSource && track.ref)
+    return <SourcePicker track={track} onClose={onClose} />;
+
   if (picking)
     return (
       <PlaylistPicker
@@ -118,6 +128,10 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
   return (
     <Sheet open onClose={onClose} title={`${track.artist} — ${track.title}`}>
       <div className="-mx-4 -my-3 flex flex-col py-1">
+        {me.is_admin && /^(dz|hm):/.test(track.ref ?? '') && (
+          <MenuItem icon="search" label="Выбрать источник для всех"
+            hint="Найти полную версию и закрепить её на сервере" onClick={() => setSelectingSource(true)} />
+        )}
         {queueable && (
           <>
             <MenuItem
@@ -200,6 +214,63 @@ function TrackMenu({ track, extra, inPlayer, onClose }: { track: MenuTrack; extr
           />
         )}
       </div>
+    </Sheet>
+  );
+}
+
+function SourcePicker({ track, onClose }: { track: MenuTrack; onClose: () => void }) {
+  const [provider, setProvider] = useState('');
+  const results = useAsync((signal) => api.sourceOptions(track.artist, track.title, provider, signal), [track.artist, track.title, provider]);
+  const [busy, setBusy] = useState(false);
+  const ref = track.ref as string;
+  const selected = useAsync((signal) => api.preferredSource(ref, signal), [ref]);
+  const status = selected.data?.selected?.status;
+  useEffect(() => {
+    if (!status || !['queued', 'searching', 'downloading', 'tagging', 'importing'].includes(status)) return;
+    const timer = window.setInterval(() => selected.reload(true), 3000);
+    return () => window.clearInterval(timer);
+  }, [status, selected.reload]);
+  return (
+    <Sheet open onClose={onClose} title="Источник для всех">
+      <p className="mb-3 text-sm text-muted">{track.artist} — {track.title}</p>
+      {selected.data?.selected && <div className="mb-3 rounded-lg bg-fg/5 p-3 text-sm">
+        <p>Выбрано: {selected.data.selected.candidate.artist} — {selected.data.selected.candidate.title}</p>
+        <p className="text-muted">{providerLabel(selected.data.selected.candidate.provider)}</p>
+        <p className="text-muted">{selected.data.selected.saved ? 'Сохранено на сервере' :
+          ['failed', 'needs_review', 'cancelled'].includes(selected.data.selected.status) ? 'Не удалось скачать' :
+          selected.data.selected.status === 'legacy' ? 'Источник выбран ранее' : 'Загрузка на сервер'}</p>
+        {selected.data.selected.error && <p className="text-danger">{selected.data.selected.error}</p>}
+      </div>}
+      <Button small disabled={busy} onClick={() => void (async () => {
+        setBusy(true);
+        if (await attempt(() => api.clearPreferredSource(ref), 'Автоматический выбор включён')) onClose();
+        setBusy(false);
+      })()}>Автоматический выбор</Button>
+      <label className="mt-3 block text-sm">Источник
+        <select className="input mt-1" value={provider} onChange={(event) => setProvider(event.target.value)}>
+          <option value="">Все источники</option>
+          <option value="ytdlp">YouTube</option>
+          <option value="soundcloud">SoundCloud</option>
+          <option value="hitmoz">Hitmoz</option>
+          <option value="hitmos_fm">Hitmos FM</option>
+        </select>
+      </label>
+      {results.loading && <Spinner />}
+      {results.error && <ErrorState text={results.error} onRetry={() => results.reload()} />}
+      {results.data?.errors.map((error) => <p key={error} className="text-sm text-muted">{error}</p>)}
+      {results.data?.candidates.map((candidate) => (
+        <CandidateRow key={fileRef(candidate)} c={candidate}
+          action={<div className="flex flex-wrap gap-2">
+            <Button small disabled={busy} onClick={() => void (async () => {
+              setBusy(true);
+              if (await attempt(() => api.setPreferredSource(ref, fileRef(candidate), track.artist, track.title), 'Загрузка добавлена на сервер')) {
+                selected.reload();
+              }
+              setBusy(false);
+            })()}>Выбрать и скачать</Button>
+          </div>} />
+      ))}
+      {results.data && !results.data.candidates.length && <p className="mt-3 text-sm text-muted">Варианты не найдены.</p>}
     </Sheet>
   );
 }

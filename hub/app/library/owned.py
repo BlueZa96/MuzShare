@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.schemas import AlbumOut, TrackOut
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
 from app.matching.normalize import fingerprint, normalize_artist, normalize_title
-from app.models import Album, DownloadItem, Track
+from app.models import Album, DownloadItem, PreferredSource, Track
 
 ACTIVE_STATUSES = ("queued", "searching", "downloading", "tagging", "importing")
 
@@ -102,6 +102,12 @@ async def annotate_tracks(
     by_fp: dict[str, list[Track]] = {}
     for r in rows:
         by_fp.setdefault(r.fingerprint, []).append(r)
+    preferred_rows = (await s.execute(
+        select(PreferredSource.ref, Track)
+        .outerjoin(Track, Track.id == PreferredSource.track_id)
+        .where(PreferredSource.ref.in_([t.ref for t in tracks]))
+    )).all()
+    preferred = {ref: track for ref, track in preferred_rows}
 
     active = (
         await s.execute(
@@ -128,6 +134,8 @@ async def annotate_tracks(
         fp = fingerprint(t.artist, t.title)
         if hit is None:
             hit = next((r for r in by_fp.get(fp, []) if _duration_ok(r.duration_s, t.duration_s)), None)
+        if t.ref in preferred:
+            hit = preferred[t.ref]
         o = TrackOut(**t.model_dump())
         if hit is not None:
             o.owned = True

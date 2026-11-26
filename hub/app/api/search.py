@@ -187,3 +187,14 @@ async def search_providers(q: str = Query(min_length=1), provider: str | None = 
         out.candidates.extend(lst)
     await listen.remember_files(out.candidates)
     return out
+
+
+@router.get("/source-options", response_model=ProviderSearchOut)
+async def source_options(artist: str = Query(min_length=1, max_length=512),
+                         title: str = Query(min_length=1, max_length=512),
+                         provider: str | None = None, user: User = Depends(current_user)):
+    result = await search_providers(q=f"{artist} - {title}", provider=provider, group=None, user=user)
+    query = TrackQuery(artist=artist, title=title)
+    result.candidates = [c for c in rank_candidates(query, result.candidates, get_settings().cfg.matching)
+                         if c.score >= get_settings().cfg.matching.confirm_threshold]
+    return result

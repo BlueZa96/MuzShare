@@ -44,6 +44,48 @@ class SearchHistory(Base):
     searched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class NetworkPreferences(Base):
+    __tablename__ = "network_preferences"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    receive_streams: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class PreferredSource(Base):
+    __tablename__ = "preferred_sources"
+
+    ref: Mapped[str] = mapped_column(String(255), primary_key=True)
+    candidate: Mapped[dict[str, Any]] = mapped_column(JSON)
+    download_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"))
+    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    download_required: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+
+
+class NetworkSharing(Base):
+    __tablename__ = "network_sharing"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
+class NetworkInvite(Base):
+    __tablename__ = "network_invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class NetworkPeer(Base):
+    __tablename__ = "network_peers"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class AssistantDailyUsage(Base):
     """Persistent message allowance, independent of saved chats and LLM token usage."""
 

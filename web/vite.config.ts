@@ -21,14 +21,26 @@ function buildId(): Plugin {
     closeBundle() {
       const file = resolve(outDir, 'sw.js');
       if (!existsSync(file)) return;
-      writeFileSync(file, readFileSync(file, 'utf8').replace('__BUILD_ID__', BUILD_ID));
+      const base = BASE.replace(/\/$/, '') || '';
+      writeFileSync(
+        file,
+        readFileSync(file, 'utf8').replaceAll('__BUILD_ID__', BUILD_ID).replaceAll('__BASE__', base),
+      );
+      const manifest = resolve(outDir, 'manifest.webmanifest');
+      if (existsSync(manifest) && base) {
+        // Rewrite root-absolute paths in the copied manifest ("/icons/..." → "/muz/icons/...").
+        writeFileSync(manifest, readFileSync(manifest, 'utf8').replaceAll('"/', `"${base}/`));
+      }
     },
   };
 }
 
 const backend = 'http://localhost:8080';
+/** Public URL prefix (e.g. `/muz/` behind global nginx). Trailing slash required by Vite. */
+const BASE = (process.env.VITE_BASE || '/').replace(/\/?$/, '/');
 
 export default defineConfig(({ command, mode }) => ({
+  base: BASE,
   plugins: [react(), tailwindcss(), buildId(), ...(mode === 'mock' ? [mockApi()] : [])],
   define: { __HM_BUILD__: JSON.stringify(command === 'build' ? BUILD_ID : 'dev') },
   build: {

@@ -14,7 +14,7 @@ from tests.support import FakeDeezer, FakeProvider, app_client, cand
 AUDIO = bytes(range(256)) * 1024  # 256 KiB standing in for an MP3
 
 
-async def test_reset_waits_for_cancelled_resolution_cleanup(monkeypatch):
+async def test_reset_waits_for_cancelled_resolution_cleanup(monkeypatch, hub_env):
     from app import listen
 
     started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()

@@ -1,3 +1,4 @@
+import { appPath } from '../api/client';
 import { listenBusy } from './listen';
 import { ROUTE_EVENT } from './router';
 
@@ -33,7 +34,7 @@ async function check(throttled: boolean): Promise<void> {
   if (throttled && Date.now() - lastCheck < CHECK_EVERY_MS) return;
   checking = (async () => {
     try {
-      const res = await fetch('/healthz', { cache: 'no-store' });
+      const res = await fetch(appPath('/healthz'), { cache: 'no-store' });
       if (!res.ok) return;
       const build = ((await res.json()) as { web_build?: string | null }).web_build;
       lastCheck = Date.now();

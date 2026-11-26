@@ -39,12 +39,14 @@ import { PlaylistsPage } from './pages/Playlists';
 import { SearchPage, searchTab } from './pages/Search';
 import { SharePage } from './pages/Share';
 import { UploadPage } from './pages/Upload';
+import { OfflinePage } from './pages/Offline';
 
 type RouteDef = [pattern: string, tab: Tab | null, render: (p: Record<string, string>, r: Route) => ReactNode];
 
 /** Screens of the standalone service (a plain browser, `STANDALONE`): inside the app they are its native ones, so
  * these routes don't exist there (an unknown route goes to the catalog). */
 const STANDALONE_ROUTES: RouteDef[] = [
+  ['/offline', 'library', () => <OfflinePage />],
   ['/home', 'home', () => <HomePage />],
   ['/player', null, () => <PlayerPage />],
   ['/liked', 'library', () => <LikedPage />],
@@ -119,10 +121,21 @@ export function App() {
     setBootError(undefined);
     api
       .me()
-      .then(setMe)
+      .then((user) => {
+        try { localStorage.setItem('hm-offline-account', JSON.stringify(user)); } catch { /* storage is optional */ }
+        setMe(user);
+      })
       .catch((e) => {
-        if (e instanceof ApiError && e.status === 401) setMe(null);
-        else setBootError(errorMessage(e));
+        if (e instanceof ApiError && e.status === 401) {
+          localStorage.removeItem('hm-offline-account');
+          setMe(null);
+        } else if (e instanceof ApiError && e.status === 0) {
+          try {
+            const cached = JSON.parse(localStorage.getItem('hm-offline-account') ?? 'null') as MeOut | null;
+            if (cached) { setMe(cached); navigate('/offline', { replace: true }); }
+            else setBootError(errorMessage(e));
+          } catch { setBootError(errorMessage(e)); }
+        } else setBootError(errorMessage(e));
       });
   }, []);
 
@@ -138,6 +151,7 @@ export function App() {
   useEffect(() => {
     const onUnauthorized = () => {
       invalidateCache();
+      try { localStorage.removeItem('hm-offline-account'); } catch { /* storage is optional */ }
       setMe(null);
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -171,6 +185,7 @@ export function App() {
     invalidateCache();
     stopListening();
     resetStars();
+    try { localStorage.removeItem('hm-offline-account'); } catch { /* storage is optional */ }
     setMe(null);
     navigate(START, { replace: true });
   }, []);
@@ -194,7 +209,10 @@ export function App() {
   if (me === null) {
     return (
       <>
-        <LoginPage onLogin={setMe} />
+        <LoginPage onLogin={(user) => {
+          try { localStorage.setItem('hm-offline-account', JSON.stringify(user)); } catch { /* storage is optional */ }
+          setMe(user);
+        }} />
         <Overlays />
       </>
     );

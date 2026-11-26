@@ -1114,3 +1114,10 @@ export interface WaveOut {
   pending: boolean;
   recorded?: PlayEventsOut | null;
 }
+export interface NetworkSettings {
+  share_streams: boolean;
+  receive_streams: boolean;
+  can_manage_sharing: boolean;
+}
+
+export type NetworkSettingsPatch = Partial<Pick<NetworkSettings, 'share_streams' | 'receive_streams'>>;
